@@ -1,4 +1,64 @@
 User-agent: *
 Allow: /
+Disallow: /api/
 
-Sitemap: https://chaturanga-online.netlify.app/sitemap.xml
+# Bing Webmaster Tools Crawlers
+User-agent: Bingbot
+Allow: /
+Disallow: /api/
+
+User-agent: BingPreview
+Allow: /
+Disallow: /api/
+
+User-agent: msnbot
+Allow: /
+Disallow: /api/
+
+User-agent: adidxbot
+Allow: /
+Disallow: /api/
+
+# Search & AI Citation / Live-Fetch Crawlers
+User-agent: Googlebot
+Allow: /
+Disallow: /api/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /api/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /api/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /api/
+
+User-agent: Claude-User
+Allow: /
+Disallow: /api/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /api/
+
+User-agent: Perplexity-User
+Allow: /
+Disallow: /api/
+
+# AI Model Training Crawlers (Public Pages Only)
+User-agent: GPTBot
+Allow: /
+Disallow: /api/
+
+User-agent: ClaudeBot
+Allow: /
+Disallow: /api/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /api/
+
+Sitemap: https://chaturanga.quarry.dpdns.org/sitemap.xml
