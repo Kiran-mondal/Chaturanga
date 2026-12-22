@@ -61,29 +61,28 @@ if (typeof io !== 'undefined' && ROOM_CODE) {
 // ==========================================
 document.addEventListener('DOMContentLoaded', () => {
     
-    const videoSources = {
-        'home': 'assets/videos/home-bg.mp4',       
-        'game': 'assets/videos/game-bg.mp4',       
-        'projects': 'assets/videos/projects-bg.mp4' 
-    };
+    // All three background videos live in the DOM with preload="auto".
+    // Switching a tab only toggles opacity - no src swap, no load(), no re-download.
+    const bgVideos = Array.from(document.querySelectorAll('.bg-video'));
+
+    function showVideo(page) {
+        bgVideos.forEach(video => {
+            const active = video.dataset.page === page;
+            video.classList.toggle('opacity-0', !active);
+            if (active) {
+                if (video.paused) video.play().catch(() => {});
+            } else if (!video.paused) {
+                video.pause();   // a hidden video should not keep decoding
+            }
+        });
+    }
+    window.showVideo = showVideo;
 
     const originalShowPage = window.showPage;
     window.showPage = function(targetPage) {
         if(originalShowPage) originalShowPage(targetPage);
-        
-        const bgVideo = document.getElementById('bg-video');
-        const videoContainer = document.getElementById('video-container');
-        
-        if(bgVideo && videoContainer && videoSources[targetPage]) {
-            videoContainer.classList.replace('opacity-100', 'opacity-0');
-            
-            setTimeout(() => {
-                bgVideo.src = videoSources[targetPage];
-                bgVideo.load();
-                bgVideo.play().catch(e => console.log("Video Play Error:", e));
-                videoContainer.classList.replace('opacity-0', 'opacity-100');
-            }, 300);
-        }
+
+        if (bgVideos.length) showVideo(targetPage);
 
         // থ্রিডি বোর্ড ফিক্স এবং ব্ল্যাক স্ক্রিন দূর করার লজিক
         if(targetPage === 'game') {
@@ -107,6 +106,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     window.showPage('home');
     window.triggerReset();
+    loadStrategyBook();
 });
 
 // ==========================================
@@ -161,7 +161,7 @@ window.switchMode = function(mode) {
     window.triggerReset();
 }
 window.triggerReset = function() {
-    selectedSquare = null; highlightedMoves = []; isPlayer1Turn = true; isGameOver = false; isAiThinking = false; capturedWhite = []; capturedBlack = []; gameMetrics.matchMoveHistory = [];
+    selectedSquare = null; highlightedMoves = []; isPlayer1Turn = true; isGameOver = false; isAiThinking = false; currentGameMoves = []; capturedWhite = []; capturedBlack = []; gameMetrics.matchMoveHistory = [];
     resetInitialSetup(); 
     
     const modal = document.getElementById('gameOverModal');
@@ -557,6 +557,69 @@ let aiMemory = (() => {
     }
 })();
 
+// ==========================================
+// 6.6 STRATEGY BOOK - learns from finished games
+// Every completed game against the AI is sent to /api/save-strategy as
+//   <result>|<from>to;<from>to;...
+// result 1 = the AI won, 0 = the player won or drew. The player moves first,
+// so the AI's own moves sit at odd indexes. /api/get-strategies returns the
+// last 50 games, and the AI prefers the moves that appear in games it won.
+// ==========================================
+const STRATEGY_API = 'https://chaturanga-t6mt.onrender.com';
+const strategyBook = { winning: new Set(), losing: new Set() };
+let currentGameMoves = [];
+
+function recordMoveForLearning(fromKey, toKey) {
+    if (currentMode !== 'Vs-AI') return;
+    currentGameMoves.push(fromKey + '>' + toKey);
+}
+
+function strategyBias(fromKey, toKey) {
+    const key = fromKey + '>' + toKey;
+    if (strategyBook.winning.has(key)) return 0.75;
+    if (strategyBook.losing.has(key)) return -0.5;
+    return 0;
+}
+
+async function loadStrategyBook() {
+    try {
+        const res = await fetch(STRATEGY_API + '/api/get-strategies');
+        if (!res.ok) return;
+        const data = await res.json();
+        (data.traps || []).forEach(row => {
+            const parts = String(row).split('|');
+            if (parts.length !== 2) return;
+            const [result, moves] = parts;
+            moves.split(';').filter(Boolean).forEach((mv, i) => {
+                if (i % 2 === 0) return;                 // even index = player's move
+                if (result === '1') strategyBook.winning.add(mv);
+                else strategyBook.losing.add(mv);
+            });
+        });
+    } catch (err) {
+        console.warn('Strategy book unavailable, playing as before:', err.message);
+    }
+}
+
+function recordFinishedGame(aiWon) {
+    if (currentMode !== 'Vs-AI' || currentGameMoves.length < 4) { currentGameMoves = []; return; }
+    let moves = '';
+    for (const mv of currentGameMoves) {
+        if (moves.length + mv.length + 1 > 460) break;
+        moves += (moves ? ';' : '') + mv;
+    }
+    currentGameMoves = [];
+    try {
+        fetch(STRATEGY_API + '/api/save-strategy', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ move: (aiWon ? '1' : '0') + '|' + moves })
+        }).catch(() => {});
+    } catch (err) {
+        console.warn('Could not save the game:', err.message);
+    }
+}
+
 window.handleSquareClick = async function(row, col) {
     if (isGameOver || isAiThinking) return;
     const squareId = `${row}-${col}`, targetPiece = initialSetup[squareId];
@@ -591,6 +654,7 @@ window.handleSquareClick = async function(row, col) {
                 capturedWhite.push(targetPiece.name);
                 if (targetPiece.name === 'Raja') {
                     isGameOver = true; createBoard();
+                    recordFinishedGame(true);
                     if (currentMode === '2-Player') showEndGameModal("RED WINS", "The white Raja has fallen.", "👑", false);
                     else showEndGameModal("DEFEAT", "The opponent has captured your Raja!", "💀", false);
                     return;
@@ -599,6 +663,7 @@ window.handleSquareClick = async function(row, col) {
                 capturedBlack.push(targetPiece.name);
                 if (targetPiece.name === 'Raja') {
                     isGameOver = true; createBoard();
+                    recordFinishedGame(false);
                     if (currentMode === 'Vs-AI') {          // S15: local games must not touch AI stats
                         aiMemory.totalMatches++;
                         localStorage.setItem('chaturanga_ai_memory', JSON.stringify(aiMemory));
@@ -614,6 +679,7 @@ window.handleSquareClick = async function(row, col) {
         if (pieceNameToDeploy === 'Padati' && (row === 0 || row === 7)) pieceNameToDeploy = 'Mantri';
 
         delete initialSetup[fromKey]; initialSetup[squareId] = { name: pieceNameToDeploy, isWhite: selectedSquare.piece.isWhite };
+        recordMoveForLearning(fromKey, squareId);
         selectedSquare = null; highlightedMoves = []; createBoard();
         
         if (currentMode === '2-Player') {
@@ -628,6 +694,7 @@ window.handleSquareClick = async function(row, col) {
         // S4: if the player has nothing to play, the game is over
         if (currentMode !== '2-Player' && !hasAnyLegalMove(true)) {
             isGameOver = true;
+            recordFinishedGame(false);
             showEndGameModal("DRAW", "No legal move left. The battle ends level.", "🏳️", false);
             return;
         }
@@ -742,7 +809,7 @@ function triggerAiEngineLogic() {
         }
     }
     
-    if (allLegalAiMoves.length === 0) { isGameOver = true; isAiThinking = false; showEndGameModal("STALEMATE", "The battle ended in a draw.", "🏳️", false); return; }
+    if (allLegalAiMoves.length === 0) { isGameOver = true; isAiThinking = false; recordFinishedGame(false); showEndGameModal("STALEMATE", "The battle ended in a draw.", "🏳️", false); return; }
 
     // প্লেয়ারের স্কিল যত বেশি, এআই তত গভীরে (Depth) ভাববে
     const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
@@ -752,7 +819,7 @@ function triggerAiEngineLogic() {
     for (const move of allLegalAiMoves) {
         const backup = initialSetup[move.toKey]; initialSetup[move.toKey] = initialSetup[move.fromKey]; delete initialSetup[move.fromKey];
         // Alpha-Beta Pruning ব্যবহার করে স্কোর বের করা
-        move.minimaxWeight = minimax(thinkingDepth, false, -Infinity, Infinity); 
+        move.minimaxWeight = minimax(thinkingDepth, false, -Infinity, Infinity) + strategyBias(move.fromKey, move.toKey); 
         initialSetup[move.fromKey] = initialSetup[move.toKey]; if (backup) initialSetup[move.toKey] = backup; else delete initialSetup[move.toKey];
     }
     
@@ -776,6 +843,7 @@ function triggerAiEngineLogic() {
             aiMemory.skillLevel = Math.max(1, aiMemory.skillLevel - 1);
             localStorage.setItem('chaturanga_ai_memory', JSON.stringify(aiMemory));
             isAiThinking = false;
+            recordFinishedGame(true);
             showEndGameModal("DEFEAT", "The computer has captured your Raja!", "💀", false);
             return;
         } 
@@ -786,6 +854,7 @@ function triggerAiEngineLogic() {
     const aiDeployed = (aiPieceName === 'Padati' && bestMove.toKey.startsWith('7-')) ? 'Mantri' : aiPieceName;
     delete initialSetup[bestMove.fromKey];
     initialSetup[bestMove.toKey] = { name: aiDeployed, isWhite: false };
+    recordMoveForLearning(bestMove.fromKey, bestMove.toKey);
     isAiThinking = false; 
     createBoard();
     }

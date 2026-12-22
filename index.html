@@ -38,10 +38,16 @@
 </head>
 <body class="bg-black text-amber-100 min-h-screen flex flex-col items-center p-3 font-serif">
 
-    <!-- ANIMATED MULTI-VIDEO BACKGROUND -->
-    <div id="video-container" class="fixed inset-0 w-full h-full -z-50 bg-black transition-opacity duration-500 ease-in-out pointer-events-none">
-        <video id="bg-video" autoplay loop muted playsinline class="w-full h-full object-cover">
+    <!-- ANIMATED MULTI-VIDEO BACKGROUND (all three stay in the DOM; switching is opacity only) -->
+    <div id="video-container" class="fixed inset-0 w-full h-full -z-50 bg-black pointer-events-none">
+        <video class="bg-video absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-500 ease-in-out" data-page="home" autoplay loop muted playsinline preload="auto" poster="assets/poster/home-bg.jpg">
             <source src="assets/videos/home-bg.mp4" type="video/mp4">
+        </video>
+        <video class="bg-video absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-500 ease-in-out" data-page="game" loop muted playsinline preload="auto" poster="assets/poster/game-bg.jpg">
+            <source src="assets/videos/game-bg.mp4" type="video/mp4">
+        </video>
+        <video class="bg-video absolute inset-0 w-full h-full object-cover opacity-0 transition-opacity duration-500 ease-in-out" data-page="projects" loop muted playsinline preload="auto" poster="assets/poster/projects-bg.jpg">
+            <source src="assets/videos/projects-bg.mp4" type="video/mp4">
         </video>
     </div>
     
@@ -228,7 +234,7 @@
             if (menu) { menu.classList.toggle('hidden'); menu.classList.toggle('flex'); }
         };
     </script>
-    <script src="script.js?v=37"></script>
+    <script src="script.js?v=38"></script>
 </body>
                         </html>
     
