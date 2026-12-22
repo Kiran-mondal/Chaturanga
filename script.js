@@ -3,6 +3,7 @@
 // ==========================================
 let currentMode = "Vs-AI", isGameOver = false, capturedWhite = [], capturedBlack = [], initialSetup = {};
 let selectedSquare = null, highlightedMoves = [], isPlayer1Turn = true;
+let isAiThinking = false;   // S7: blocks input while the AI is deciding
 let gameMetrics = { currentStage: 1, userAggressionCount: 0, userMistakes: [], matchMoveHistory: [], consecutiveUserLosses: 0, adaptiveDifficultyScore: 50 };
 
 const pieceSigns = { "Raja": "👑", "Mantri": "📜", "Gaja": "🐘", "Ashva": "🐎", "Ratha": "🛕", "Padati": "⚔️" };
@@ -15,20 +16,42 @@ const PIECE_SCORES = { 'Raja': 10000, 'Mantri': 90, 'Ratha': 50, 'Gaja': 40, 'As
 // ==========================================
 // 2. SOCKET.IO CONNECTION
 // ==========================================
-let socket = null;
-if (typeof io !== 'undefined') {
-    socket = io('https://chaturanga-t6mt.onrender.com'); 
-    
+let socket = null, currentRoom = null;
+// S5: online play needs a shared room code, e.g. ?room=AB12C
+const ROOM_CODE = (new URLSearchParams(location.search).get('room') || '').toUpperCase().slice(0, 8);
+
+if (typeof io !== 'undefined' && ROOM_CODE) {
+    currentRoom = ROOM_CODE;
+    socket = io('https://chaturanga-t6mt.onrender.com');
+    socket.on('connect', () => socket.emit('joinRoom', currentRoom));
+
     socket.on('updateBoard', (moveData) => {
-        if(currentMode === '2-Player' && initialSetup[moveData.from]) {
-            const piece = initialSetup[moveData.from];
-            const isCapture = !!initialSetup[moveData.to];
-            initialSetup[moveData.to] = piece;
-            delete initialSetup[moveData.from];
-            if (isCapture) playCaptureSound(piece.name); else playMoveSound();
-            logMoveToHistory(piece.name, moveData.to, isCapture, piece.isWhite);
-            isPlayer1Turn = moveData.nextTurn;
-            createBoard(); 
+        if (currentMode !== '2-Player' || !initialSetup[moveData.from]) return;
+
+        const fromR = +moveData.from[0], fromC = +moveData.from[2];
+        const toR = +moveData.to[0], toC = +moveData.to[2];
+        const piece = initialSetup[moveData.from];
+
+        // never trust a move that arrives over the wire
+        if (!checkLegalMove(piece, fromR, fromC, toR, toC)) return;
+
+        const target = initialSetup[moveData.to];
+        if (target) { (target.isWhite ? capturedWhite : capturedBlack).push(target.name); playCaptureSound(target.name); }
+        else playMoveSound();
+
+        let deployed = piece.name;
+        if (deployed === 'Padati' && (toR === 0 || toR === 7)) deployed = 'Mantri';
+
+        delete initialSetup[moveData.from];
+        initialSetup[moveData.to] = { name: deployed, isWhite: piece.isWhite };
+        logMoveToHistory(piece.name, moveData.to, !!target, piece.isWhite);
+        isPlayer1Turn = moveData.nextTurn;
+        createBoard();
+
+        if (target && target.name === 'Raja') {
+            isGameOver = true;
+            showEndGameModal(piece.isWhite ? "WHITE WINS" : "RED WINS",
+                             "The Raja has fallen.", "👑", piece.isWhite);
         }
     });
 }
@@ -108,7 +131,7 @@ function playMoveSound() {
 }
 function playCaptureSound(capturedPieceName) {
     triggerVibration([100, 50, 100]); 
-    let audioSrc = "sword.mp3"; 
+    let audioSrc = "assets/audio/universfield-sad-trumpet-278822.mp3"; 
     switch(capturedPieceName) {
         case "Ashva": audioSrc = "assets/audio/scottishperson-sound-effect-horse-whinny-03-372258.mp3"; break;
         case "Gaja": audioSrc = "assets/audio/universfield-sad-trumpet-278822.mp3"; break;
@@ -138,7 +161,7 @@ window.switchMode = function(mode) {
     window.triggerReset();
 }
 window.triggerReset = function() {
-    selectedSquare = null; highlightedMoves = []; isPlayer1Turn = true; isGameOver = false; capturedWhite = []; capturedBlack = []; gameMetrics.matchMoveHistory = [];
+    selectedSquare = null; highlightedMoves = []; isPlayer1Turn = true; isGameOver = false; isAiThinking = false; capturedWhite = []; capturedBlack = []; gameMetrics.matchMoveHistory = [];
     resetInitialSetup(); 
     
     const modal = document.getElementById('gameOverModal');
@@ -174,7 +197,9 @@ function logMoveToHistory(pieceName, toSquare, isCapture, isWhite) {
 
     const colorLabel = document.createElement('span');
     colorLabel.className = isWhite ? 'text-amber-500 font-bold' : 'text-red-500 font-bold';
-    colorLabel.textContent = isWhite ? 'Player' : 'Computer';
+    colorLabel.textContent = currentMode === '2-Player'
+        ? (isWhite ? 'White' : 'Red')
+        : (isWhite ? 'Player' : 'Computer');
     entry.appendChild(colorLabel);
 
     const pieceText = document.createTextNode(`'s ${pieceName} `);
@@ -227,6 +252,19 @@ function calculatePossibleMoves(row, col, piece) {
     const validDestinations = [];
     for (let r = 0; r < 8; r++) { for (let c = 0; c < 8; c++) { if (checkLegalMove(piece, row, col, r, c)) validDestinations.push(SQUARE_KEYS[r][c]); } }
     return validDestinations;
+}
+function hasAnyLegalMove(isWhite) {
+    for (const key in initialSetup) {
+        const piece = initialSetup[key];
+        if (piece.isWhite !== isWhite) continue;
+        const r = +key[0], c = +key[2];
+        for (let tr = 0; tr < 8; tr++) {
+            for (let tc = 0; tc < 8; tc++) {
+                if (checkLegalMove(piece, r, c, tr, tc)) return true;
+            }
+        }
+    }
+    return false;
 }
 function updateGraveyardUI() {
     const bYard = document.getElementById('black-graveyard');
@@ -339,7 +377,7 @@ function initThreeJS() {
     camera.lookAt(0, 0, 0); 
 
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(window.devicePixelRatio); 
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2)); 
     renderer.setClearColor( 0x000000, 0 );
     renderer.setSize(w, h);
     renderer.shadowMap.enabled = true;
@@ -373,7 +411,18 @@ function initThreeJS() {
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
 
+    let pointerStart = null;
+
     container.addEventListener('pointerdown', (event) => {
+        pointerStart = { x: event.clientX, y: event.clientY };
+    });
+
+    container.addEventListener('pointerup', (event) => {
+        if (!pointerStart) return;
+        const moved = Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y);
+        pointerStart = null;
+        if (moved > 12) return;   // a scroll gesture, not a move
+
         const rect = renderer.domElement.getBoundingClientRect();
         mouse.x = ( ( event.clientX - rect.left ) / rect.width ) * 2 - 1;
         mouse.y = - ( ( event.clientY - rect.top ) / rect.height ) * 2 + 1;
@@ -387,6 +436,7 @@ function initThreeJS() {
 
     function animate() {
         requestAnimationFrame(animate);
+        if (document.hidden || !container.offsetParent) return;   // S13: no drawing off-screen
         if(isCameraAnimating) {
             camera.position.lerp(targetCameraPos, 0.04); 
             camera.lookAt(0, 0, 0);
@@ -408,12 +458,53 @@ function initThreeJS() {
     isThreeInitialized = true;
 }
 
+function purgeGroup(group) {
+    if (!group) return;
+    while (group.children.length > 0) {
+        const child = group.children[0];
+        if (child.geometry) child.geometry.dispose();
+        if (Array.isArray(child.material)) child.material.forEach(m => m && m.dispose());
+        else if (child.material) child.material.dispose();
+        group.remove(child);
+    }
+}
+
+// P2: a plain 8x8 DOM board, used when the Three.js CDN is unavailable
+function renderDomBoard() {
+    const container = document.getElementById('three-game-container');
+    if (!container) return;
+    let grid = document.getElementById('board-fallback');
+    if (!grid) {
+        grid = document.createElement('div');
+        grid.id = 'board-fallback';
+        grid.style.cssText = 'display:grid;grid-template-columns:repeat(8,1fr);width:100%;aspect-ratio:1/1;border-radius:6px;overflow:hidden;';
+        container.appendChild(grid);
+    }
+    grid.textContent = '';
+    for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+            const id = r + '-' + c, piece = initialSetup[id];
+            const cell = document.createElement('div');
+            const dark = (r + c) % 2 === 1;
+            let bg = dark ? '#5c3a21' : '#d2a679';
+            if (selectedSquare && selectedSquare.row === r && selectedSquare.col === c) bg = '#f59e0b';
+            else if (selectedSquare && highlightedMoves.includes(id)) bg = piece ? '#ef4444' : '#22c55e';
+            cell.style.cssText = 'display:flex;align-items:center;justify-content:center;background:' + bg +
+                ';font-size:clamp(14px,4.5vw,30px);line-height:1;cursor:pointer;user-select:none;';
+            cell.textContent = piece ? pieceSigns[piece.name] : '';
+            cell.addEventListener('click', () => handleSquareClick(r, c));
+            grid.appendChild(cell);
+        }
+    }
+    updateGraveyardUI();
+}
+
 function createBoard() {
     if(typeof THREE !== 'undefined') initThreeJS();
-    if(!isThreeInitialized) return;
+    if(!isThreeInitialized) { renderDomBoard(); return; }
     
-    while(boardGroup.children.length > 0) boardGroup.remove(boardGroup.children[0]); 
-    while(piecesGroup.children.length > 0) piecesGroup.remove(piecesGroup.children[0]); 
+    purgeGroup(boardGroup);
+    purgeGroup(piecesGroup);
 
     const boardSize = 8;
     const tileSize = 1;
@@ -455,10 +546,19 @@ function createBoard() {
     // ==========================================
 // 6.5 AI LEARNING MEMORY (LOCAL STORAGE)
 // ==========================================
-let aiMemory = JSON.parse(localStorage.getItem('chaturanga_ai_memory')) || { skillLevel: 1, userAggression: 0, totalMatches: 0 };
+const AI_MEMORY_DEFAULT = { skillLevel: 1, userAggression: 0, totalMatches: 0 };
+let aiMemory = (() => {
+    try {
+        const saved = JSON.parse(localStorage.getItem('chaturanga_ai_memory'));
+        return saved && typeof saved === 'object' ? Object.assign({}, AI_MEMORY_DEFAULT, saved) : Object.assign({}, AI_MEMORY_DEFAULT);
+    } catch (err) {
+        console.warn('AI memory was unreadable, starting fresh:', err.message);
+        return Object.assign({}, AI_MEMORY_DEFAULT);
+    }
+})();
 
 window.handleSquareClick = async function(row, col) {
-    if (isGameOver) return;
+    if (isGameOver || isAiThinking) return;
     const squareId = `${row}-${col}`, targetPiece = initialSetup[squareId];
 
     if (selectedSquare === null) {
@@ -489,15 +589,23 @@ window.handleSquareClick = async function(row, col) {
         if (targetPiece) {
             if (targetPiece.isWhite) {
                 capturedWhite.push(targetPiece.name);
-                if (targetPiece.name === 'Raja') { isGameOver = true; createBoard(); showEndGameModal("DEFEAT", "The opponent has captured your Raja!", "💀", false); return; }
+                if (targetPiece.name === 'Raja') {
+                    isGameOver = true; createBoard();
+                    if (currentMode === '2-Player') showEndGameModal("RED WINS", "The white Raja has fallen.", "👑", false);
+                    else showEndGameModal("DEFEAT", "The opponent has captured your Raja!", "💀", false);
+                    return;
+                }
             } else {
                 capturedBlack.push(targetPiece.name);
-                if (targetPiece.name === 'Raja') { 
-                    isGameOver = true; createBoard(); 
-                    aiMemory.totalMatches++;
-                    localStorage.setItem('chaturanga_ai_memory', JSON.stringify(aiMemory));
-                    showEndGameModal("VICTORY!", "You have conquered the opposing throne!", "👑", true); 
-                    return; 
+                if (targetPiece.name === 'Raja') {
+                    isGameOver = true; createBoard();
+                    if (currentMode === 'Vs-AI') {          // S15: local games must not touch AI stats
+                        aiMemory.totalMatches++;
+                        localStorage.setItem('chaturanga_ai_memory', JSON.stringify(aiMemory));
+                    }
+                    if (currentMode === '2-Player') showEndGameModal("WHITE WINS", "The red Raja has fallen.", "👑", true);
+                    else showEndGameModal("VICTORY!", "You have conquered the opposing throne!", "👑", true);
+                    return;
                 }
             }
         }
@@ -508,13 +616,24 @@ window.handleSquareClick = async function(row, col) {
         delete initialSetup[fromKey]; initialSetup[squareId] = { name: pieceNameToDeploy, isWhite: selectedSquare.piece.isWhite };
         selectedSquare = null; highlightedMoves = []; createBoard();
         
-        if(currentMode === '2-Player' && socket) {
-            isPlayer1Turn = !isPlayer1Turn;
-            socket.emit('playerMove', { from: fromKey, to: squareId, nextTurn: isPlayer1Turn });
+        if (currentMode === '2-Player') {
+            isPlayer1Turn = !isPlayer1Turn;   // S6: always local, socket is optional
+            if (socket && socket.connected && currentRoom) {
+                socket.emit('playerMove', { from: fromKey, to: squareId, nextTurn: isPlayer1Turn });
+            }
         }
 
         if (isGameOver) return;
+
+        // S4: if the player has nothing to play, the game is over
+        if (currentMode !== '2-Player' && !hasAnyLegalMove(true)) {
+            isGameOver = true;
+            showEndGameModal("DRAW", "No legal move left. The battle ends level.", "🏳️", false);
+            return;
+        }
+
         if (currentMode === 'Vs-AI') { 
+            isAiThinking = true;
             setTimeout(triggerAiEngineLogic, 400); 
         } 
     }
@@ -623,10 +742,12 @@ function triggerAiEngineLogic() {
         }
     }
     
-    if (allLegalAiMoves.length === 0) { isGameOver = true; showEndGameModal("STALEMATE", "The battle ended in a draw.", "🏳️", false); return; }
+    if (allLegalAiMoves.length === 0) { isGameOver = true; isAiThinking = false; showEndGameModal("STALEMATE", "The battle ended in a draw.", "🏳️", false); return; }
 
     // প্লেয়ারের স্কিল যত বেশি, এআই তত গভীরে (Depth) ভাববে
-    let thinkingDepth = aiMemory.skillLevel > 15 ? 3 : 2; 
+    const coarsePointer = window.matchMedia('(pointer: coarse)').matches;
+    const lowPowerDevice = (navigator.hardwareConcurrency || 4) <= 4;
+    let thinkingDepth = (aiMemory.skillLevel > 15 && !coarsePointer && !lowPowerDevice) ? 3 : 2; 
 
     for (const move of allLegalAiMoves) {
         const backup = initialSetup[move.toKey]; initialSetup[move.toKey] = initialSetup[move.fromKey]; delete initialSetup[move.fromKey];
@@ -654,12 +775,18 @@ function triggerAiEngineLogic() {
             // প্লেয়ার হেরে গেলে এআই-এর স্কিল কিছুটা ব্যালেন্স করা
             aiMemory.skillLevel = Math.max(1, aiMemory.skillLevel - 1);
             localStorage.setItem('chaturanga_ai_memory', JSON.stringify(aiMemory));
-            showEndGameModal("DEFEAT", "The computer has captured your Raja!", "💀", false); 
-            return; 
+            isAiThinking = false;
+            showEndGameModal("DEFEAT", "The computer has captured your Raja!", "💀", false);
+            return;
         } 
     }
     
-    delete initialSetup[bestMove.fromKey]; initialSetup[bestMove.toKey] = { name: bestMove.piece.name, isWhite: false }; 
+    // S3: the AI promotes its Padati on the last rank, like the player does
+    const aiPieceName = bestMove.piece.name;
+    const aiDeployed = (aiPieceName === 'Padati' && bestMove.toKey.startsWith('7-')) ? 'Mantri' : aiPieceName;
+    delete initialSetup[bestMove.fromKey];
+    initialSetup[bestMove.toKey] = { name: aiDeployed, isWhite: false };
+    isAiThinking = false; 
     createBoard();
     }
         
