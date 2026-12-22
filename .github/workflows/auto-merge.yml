@@ -1,0 +1,48 @@
+name: Auto-merge
+
+# Enables GitHub's auto-merge on Dependabot pull requests.
+# GitHub does the actual merge itself, only after the CI "verify" check on the
+# PR has passed — so nothing is merged while a check is red.
+#
+# pull_request_target is used because Dependabot-triggered `pull_request` runs
+# get a read-only token. This workflow deliberately never checks out or runs the
+# pull request's code, so the write token cannot be abused by it.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  auto-merge:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read Dependabot metadata
+        id: meta
+        uses: dependabot/fetch-metadata@v2
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Show what will happen
+        run: |
+          echo "package:     ${{ steps.meta.outputs.dependency-names }}"
+          echo "update type: ${{ steps.meta.outputs.update-type }}"
+
+      - name: Enable auto-merge for patch and minor updates
+        if: steps.meta.outputs.update-type != 'version-update:semver-major'
+        run: gh pr merge --auto --squash --delete-branch "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Leave major updates for a human
+        if: steps.meta.outputs.update-type == 'version-update:semver-major'
+        run: echo "Major version bump - not auto-merging. Review it by hand."
