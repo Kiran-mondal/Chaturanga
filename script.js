@@ -86,7 +86,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // থ্রিডি বোর্ড ফিক্স এবং ব্ল্যাক স্ক্রিন দূর করার লজিক
         if(targetPage === 'game') {
-            setTimeout(() => {
+            // two frames: the first lets the loading state paint, the second builds
+            // the board. No fixed 200ms delay - the build starts as soon as it is on screen.
+            requestAnimationFrame(() => requestAnimationFrame(() => {
                 const container = document.getElementById('three-game-container');
                 if(container) {
                     if(!isThreeInitialized) {
@@ -101,7 +103,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     createBoard();
                 }
-            }, 200);
+            }));
         }
     };
     window.showPage('home');
@@ -458,6 +460,16 @@ function initThreeJS() {
     isThreeInitialized = true;
 }
 
+function hideBoardLoader() {
+    const loader = document.getElementById('board-loading');
+    const container = document.getElementById('three-game-container');
+    if (!loader) return;
+    // keep it until the board is actually on screen (createBoard also runs at
+    // startup, when the game page is still hidden)
+    if (container && container.clientWidth === 0) return;
+    loader.remove();
+}
+
 function purgeGroup(group) {
     if (!group) return;
     while (group.children.length > 0) {
@@ -501,7 +513,7 @@ function renderDomBoard() {
 
 function createBoard() {
     if(typeof THREE !== 'undefined') initThreeJS();
-    if(!isThreeInitialized) { renderDomBoard(); return; }
+    if(!isThreeInitialized) { renderDomBoard(); hideBoardLoader(); return; }
     
     purgeGroup(boardGroup);
     purgeGroup(piecesGroup);
@@ -542,6 +554,7 @@ function createBoard() {
     }
     
     updateGraveyardUI();
+    hideBoardLoader();
             }
     // ==========================================
 // 6.5 AI LEARNING MEMORY (LOCAL STORAGE)

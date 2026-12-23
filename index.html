@@ -89,7 +89,12 @@
             </div>
             
             <div class="flex justify-center w-full relative mt-1">
-                <div id="three-game-container" class="w-full aspect-square max-h-[380px] relative bg-transparent" style="min-height: 300px;"></div>
+                <div id="three-game-container" class="w-full aspect-square max-h-[380px] relative bg-transparent" style="min-height: 300px;">
+                    <div id="board-loading" class="absolute inset-0 flex flex-col items-center justify-center gap-2 pointer-events-none">
+                        <div class="w-8 h-8 rounded-full border-2 border-amber-500/25 border-t-amber-500 animate-spin"></div>
+                        <span class="text-[10px] uppercase tracking-[0.2em] text-amber-500/80">Loading board</span>
+                    </div>
+                </div>
             </div>
 
             <div class="flex flex-col gap-2 mt-1">
@@ -234,7 +239,7 @@
             if (menu) { menu.classList.toggle('hidden'); menu.classList.toggle('flex'); }
         };
     </script>
-    <script src="script.js?v=38"></script>
+    <script src="script.js?v=39"></script>
 </body>
                         </html>
     
