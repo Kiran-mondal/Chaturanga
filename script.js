@@ -180,8 +180,8 @@ window.triggerReset = function() {
 
     const btn2P = document.getElementById('btn2P');
     const btnAI = document.getElementById('btnAI');
-    if (btn2P) btn2P.className = currentMode === '2-Player' ? 'flex-1 py-1.5 text-[11px] font-bold bg-amber-600 text-stone-950 rounded uppercase tracking-wider' : 'flex-1 py-1.5 text-[11px] font-bold bg-stone-900/60 rounded mode-button';
-    if (btnAI) btnAI.className = currentMode === 'Vs-AI' ? 'flex-1 py-1.5 text-[11px] font-bold bg-amber-600 text-stone-950 rounded uppercase tracking-wider' : 'flex-1 py-1.5 text-[11px] font-bold bg-stone-900/60 rounded mode-button';
+    if (btn2P) btn2P.className = currentMode === '2-Player' ? 'flex-1 py-2 text-xs font-bold bg-amber-600 text-stone-950 rounded uppercase tracking-wider' : 'flex-1 py-2 text-xs font-bold bg-stone-900/60 rounded mode-button';
+    if (btnAI) btnAI.className = currentMode === 'Vs-AI' ? 'flex-1 py-2 text-xs font-bold bg-amber-600 text-stone-950 rounded uppercase tracking-wider' : 'flex-1 py-2 text-xs font-bold bg-stone-900/60 rounded mode-button';
     
     createBoard();
 }
